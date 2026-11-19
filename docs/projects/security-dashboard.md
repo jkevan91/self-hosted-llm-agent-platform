@@ -47,12 +47,12 @@ browser (LAN, password) ──► security-dashboard (web app, container, non-ro
 
 ## Safety model
 
-- **Read-only for everything except approvals.** The only state it changes is approving or denying a
-  scanner request — which is the entire point of it existing.
-- **That one write is why the whole app is password-gated**, with a signed, expiring session cookie.
-  When it approves, it writes the *identical* HMAC-signed marker the host-side approval command
-  writes — so the dashboard is simply a **second trusted human approval surface**, and nothing else
-  about it can start a scan.
+- **Read-only, including approvals.** It used to approve or deny scanner requests too. An audit
+  found it rendered request text unescaped (a stored XSS: a crafted request could act in the
+  approver's browser), and a second approval route is a second thing to secure. It now shows the
+  approval queue, and the root-only host command is the only way to approve.
+- **Password-gated anyway**, with a signed, expiring session cookie, because the health and alert
+  data is still worth keeping off the open LAN.
 - **The model has no path to either surface.** Approval lives entirely outside the model's tool list,
   by design (see [kali-recon](kali-recon.md#safety-model--why-the-model-cant-cheat)).
 - **LAN-bound, non-root.** Not exposed beyond the local network.

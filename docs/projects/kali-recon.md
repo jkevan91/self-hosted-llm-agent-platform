@@ -72,8 +72,8 @@ A refusal is logged with status `REFUSED-SCOPE`.
 | Step | Actor | What happens |
 | --- | --- | --- |
 | `plan_intrusive_action` | model | scope-checked; writes a request with the concrete command line and a canonical string to sign; **runs nothing** |
-| approve | **human** — a host command or a dashboard button | reviews it and writes `HMAC(secret, canon)` as an approval marker |
-| `apply_intrusive_action` | model | refuses unless the marker exists, is fresh, and its HMAC matches |
+| approve | **human**, a root-only host command | shows the request with control characters escaped, then writes an Ed25519 signature over the canonical string |
+| `apply_intrusive_action` | model | refuses unless the signature exists, is fresh, and verifies against the public key |
 
 ## Safety model — why the model can't cheat
 
@@ -89,8 +89,11 @@ The fix makes approval something the model has **no ability to perform**:
 
 - There is **no MCP tool that writes an approval marker.** The model's entire interface is its tool
   list, and approval is not in it. It can ask; it cannot answer.
-- The approval secret is **never in the model's context**, so it can't compute the HMAC.
-- The command line is rebuilt server-side from a per-kind allowlist, and the HMAC covers
+- The signing key is **root-only on the host**. The server holds only the public key, so even full
+  control of the server process can't mint an approval. (The first version used a shared HMAC
+  secret; an audit showed other processes running as the same user could read it from the
+  server's environment, which is why it moved to a key pair.)
+- The command line is rebuilt server-side from a per-kind allowlist, and the signature covers
   `id | kind | target | argv` — so an approved request can't be swapped for a different command.
 
 The generalizable principle: **if a check can be satisfied by the thing being checked, it isn't a

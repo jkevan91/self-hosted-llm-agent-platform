@@ -29,7 +29,7 @@ Six MCP servers. Each is a separate codebase, container, credential set, and saf
 
 | Project | One line |
 | --- | --- |
-| [**security-dashboard**](security-dashboard.md) | Web dashboard: plain-language health, change alerts, and the human approval surface |
+| [**security-dashboard**](security-dashboard.md) | Web dashboard: plain-language health, change alerts, and the approval queue (read-only) |
 | [**proxmox-platform**](proxmox-platform.md) | The hypervisor migration — one GPU shared between a gaming VM and the agent VM |
 | [**media-server**](media-server.md) | A second box running containerized media services, managed by the agent |
 

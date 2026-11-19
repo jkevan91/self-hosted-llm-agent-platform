@@ -36,10 +36,10 @@ safety posture.
 ```
          phone                                    ┌──────────────┐
            │  chat message           browser ────▶│  security-    │  plain-language health,
-           ▼                          (LAN)       │  dashboard    │  change alerts, Approve/Deny
+           ▼                          (LAN)       │  dashboard    │  change alerts, approval queue
     ┌─────────────┐                               └──────┬───────┘
-    │ chat gateway│  allowlisted users only              │ writes only a signed approval marker
-    └──────┬──────┘                                       │ (no path to start a scan)
+    │ chat gateway│  allowlisted users only              │ read-only (approval is a root-only
+    └──────┬──────┘                                       │  host command, never a button)
            ▼                                              ▼
     ┌──────────────────────┐        ┌─────────────────────┐
     │   agent runtime      │───────▶│  local LLM server   │  GPU inference

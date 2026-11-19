@@ -115,13 +115,31 @@ that's acceptable: the action is low-consequence and reversible, the diff is vis
 transcript, and the tool is disabled until deliberately enabled. The gate's job there is to make a
 change **visible and rollback-able**, not to require a second party.
 
-For a genuinely dangerous action — running an exploit — a gate the model can satisfy by itself is
-**not a human gate at all.** That's a real weakness, and it was a finding against an early version of
-this pattern. The fix is a different, stronger gate used only where it's warranted:
+For a genuinely dangerous action (running an exploit), a gate the model can satisfy by itself is
+**not a human gate at all.** That was a real weakness, and a finding against an early version of
+this pattern. The fix is a different, stronger gate:
 [kali-recon](projects/kali-recon.md#safety-model--why-the-model-cant-cheat) puts approval **out of
-band entirely** — there is no tool that approves, and the signing secret is never in the model's
-context, so the model structurally cannot approve its own request. The dashboard is a second human
-surface that can.
+band entirely**. There is no tool that approves.
+
+That gate went through two more rounds, and both are worth telling:
+
+- **A shared secret is still a secret someone else can read.** The first version signed approvals
+  with an HMAC key that the server also held. A later audit showed that other processes running as
+  the same user could read it out of the server's environment. The approval is now an Ed25519
+  signature made by a small root-only command on the host. The server holds only the public key,
+  so nothing the model can reach is able to mint an approval, even with full control of the server
+  process.
+- **A second approval surface is a second attack surface.** A web dashboard could also approve
+  requests. It turned out to render request text unescaped (a stored XSS, where a crafted request
+  could act in the approver's browser). The dashboard is now read-only for approvals, and the
+  terminal command is the only route. The approval screen escapes control characters, because the
+  text being approved was written by the thing asking for approval.
+
+The network-device config gate has since moved to the same design. Its `plan_*` returns only a
+request id, a human signs it out of band, and writes are limited to a per-device allowlist of
+paths (default-deny). It moved because an agent-held token on a tool that rewrites router config
+failed a measured test: the agent planned and applied in one turn. The fan-curve gate stays a
+surfacing gate, since a bad fan curve is bounded by the floor clamp and trivially reverted.
 
 The principle underneath: **if a check can be satisfied by the thing being checked, it isn't a
 check.** Matching the strength of the gate to the consequence of the action — surfacing for the
@@ -133,7 +151,7 @@ reversible, un-self-approvable for the dangerous — is the deliberate design, n
 
 | Control | Applied |
 | --- | --- |
-| Containers | Non-root (uid 1000), no added capabilities, no host networking unless a server genuinely needs LAN discovery |
+| Containers | A dedicated system uid per server, read-only root filesystem, all capabilities dropped, no-new-privileges, no host networking unless a server genuinely needs LAN discovery |
 | Credentials | Per-server; only declared environment keys are forwarded — one server's secrets are not visible to another |
 | Host keys | Pinned; the SSH client uses a reject-on-unknown policy, never auto-add |
 | Lighting daemon | Bound to loopback (its default is all-interfaces, which would expose unauthenticated hardware control to the LAN) |
@@ -146,6 +164,18 @@ The vendor default for the lighting control daemon is to listen on **all interfa
 authentication**. Anyone on the network could drive the hardware. Binding it to loopback was a
 one-line fix — and a reminder to read what a daemon's defaults actually are rather than
 assuming a sensible one.
+
+### A second one, and it was the bigger one
+
+Every server container ran as "non-root", which sounds fine. But they all ran as the **same**
+uid, and that uid was also the human login account. Anything running as that account could read
+every server's secrets straight out of `/proc/<pid>/environ`, and list each container's filesystem
+through `/proc/<pid>/root`. Non-root only means something if the non-root user is unique.
+
+The fix gave each server its own system user, moved state and secrets out of the home directory
+into root-owned paths, and made the deploy script itself check the boundary on every run: it
+fails if the login account can read the server's environment or reach its mounted secrets. A
+boundary that is re-proven on every deploy can't quietly regress.
 
 ---
 

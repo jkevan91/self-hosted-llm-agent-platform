@@ -286,3 +286,43 @@ been deferred for want of a dataset turned out to be much less blocked than the 
 
 An inert config line is worse than no line, because the next person to read the file will
 believe it. It was removed rather than left in place looking load-bearing.
+
+---
+
+## 10. A read allowlist that two different things walked around
+
+**Symptom.** None. That is what made it worth writing down. The network-admin server had just
+gained a default-deny allowlist of readable paths, and every test against it passed: asking for a
+file outside the list was refused.
+
+**First bypass: the allowlist guarded the wrong layer.** It checked `cat`, `head` and `tail`, the
+commands whose job is reading files. But the command allowlist also included diagnostics that take
+a file as an option. `dmesg -F <file>` prints any file verbatim. `ip -b`, `ss -F`, `findmnt -F`,
+`journalctl --file` and a dozen others do something similar. A path check on the obvious readers
+says nothing about everything else that can read.
+
+**Second bypass: the remote shell ran after the check.** The command string was validated, then
+sent over SSH, where the device's login shell parsed it again. So a token like
+`/etc/network/\.\./\.\./etc/shadow` passed the path check (no literal `..`) and then became a
+real traversal once the shell removed the backslashes. Globs like `.?` and quoted flags like
+`"-F"` did the same trick.
+
+**How it was proven.** Both were reproduced against a dedicated low-privilege test account on a
+real device, not argued from the code. The useful part: on the device, ordinary Unix permissions
+for that account already stopped both reads. That account's file permissions were the real
+boundary all along, and the allowlist was only stating intent.
+
+**Fix.** Three layers, each one sufficient against a different mistake:
+
+1. The device account is a locked, dedicated user with no sudo and no groups, and world-readable
+   service configs on the device were closed (about 1,500 files, including API keys, had been
+   readable by any local account).
+2. The server refuses file-taking options per binary (long options matched by prefix, the way the
+   real argument parser would).
+3. The command string has a default-deny character set (no quotes, backslashes, globs, braces or
+   non-ASCII), so the remote shell does plain word splitting and nothing else.
+
+**Lesson.** Validate the string that actually runs, not the one you were handed. If anything
+re-parses the input after your check (a shell, a template engine, a URL decoder), your check is
+validating a different string.
+

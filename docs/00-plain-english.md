@@ -76,9 +76,11 @@ itself. That's not a human approval, it's a formality with extra steps. I'd buil
 pattern elsewhere before noticing the flaw.
 
 The fix was to make approval something the AI has **no ability to do at all**. Permission is a
-file that only a human can create, by running a command on the machine or clicking a button on a
-dashboard. The AI's entire world is its list of tools, and there is no tool for approving. It can
-ask. It cannot answer.
+signature that only a human can create, by running a command on the machine that uses a key only
+the machine's administrator can read. The AI's entire world is its list of tools, and there is no
+tool for approving. It can ask. It cannot answer. (There used to be a dashboard button too. I
+removed it after an audit found a way for a crafted request to act in the approver's browser.
+Fewer ways to approve means fewer things to get wrong.)
 
 The lesson generalises well beyond AI: **if a check can be satisfied by the thing being checked,
 it isn't a check.**

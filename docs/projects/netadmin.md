@@ -41,16 +41,21 @@ mechanism rather than a bolt-on.
 model ──► netadmin (host network, raw socket)
              ├── discovery / scan / DNS / connectivity   (read-only, free)
              ├── read device config                       (read-only, free)
-             └── plan_* → confirm token → apply_*          (git-backed, gated)
+             └── plan_* → request id → human signs → apply_* (git-backed, gated)
                     └── list_*_history · rollback_*
 ```
 
 ## Safety model
 
-- **Diagnostics run freely; changes never happen in one step.** A `plan_*` call computes the target
-  and a diff and returns a one-time token; `apply_*` refuses without a matching, recent token — so
-  a human always sees *what* and *why* first. This is the shared
-  [two-phase gate](../02-mcp-servers.md#the-two-phase-gate).
+- **Diagnostics run freely; changes need a human signature.** A `plan_*` call computes the target
+  and a diff and returns only a request id. A human approves it out of band with a root-only
+  signing command (Ed25519; the server holds only the public key), and `apply_*` refuses anything
+  not freshly signed for that exact request. Writes are limited to a per-device allowlist of paths.
+  This started as the shared [two-phase gate](../02-mcp-servers.md#the-two-phase-gate) and was
+  hardened after an agent planned and applied a change in a single turn during testing.
+- **Reads are default-deny too.** Device file reads go through an allowlist of paths, the remote
+  account is a locked low-privilege user, and file-taking options on diagnostic commands are
+  refused (see [debugging log #10](../05-debugging-log.md)).
 - **The "run a command on a device" tool is read-only** — it refuses anything that would change
   state.
 - **Every applied change is committed** to version history and can be rolled back.
