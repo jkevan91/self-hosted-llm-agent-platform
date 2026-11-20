@@ -25,7 +25,7 @@ safety posture.
 | --- | --- |
 | **Security engineering** | An agent that controls a hypervisor without ever holding a shell on it — SSH forced commands, verb allowlists, capability-scoped keys; the command-executing sandbox runs rootless, so escaping it is not host root |
 | **Systems / virtualization** | Bare-metal → Proxmox migration, VFIO GPU passthrough, physical-to-virtual conversion, a single GPU handed between two VMs with no host reboot |
-| **API & protocol work** | Six MCP servers speaking JSON-RPC over stdio or loopback HTTP, OAuth 2.0 refresh-token flows, hardware control via sysfs/HID |
+| **API & protocol work** | Eight MCP servers (and counting) speaking JSON-RPC over stdio or loopback HTTP, OAuth 2.0 refresh-token flows, hardware control via sysfs/HID |
 | **Debugging rigor** | Multiple "reports success, does nothing" bugs found and proven by measurement — see [the debugging log](docs/05-debugging-log.md) |
 | **Operational discipline** | Dry-run-by-default tooling, two-phase change gates, documented rollback paths, honest after-action reports |
 
@@ -173,7 +173,7 @@ docs/
   04-virtualization.md      Proxmox, VFIO passthrough, P2V, the GPU handoff
   05-debugging-log.md       silent-failure bugs, how each was proven
   06-engineering-practices.md  dry-run tooling, docs policy, after-action reports
-  projects/                 a tour of all nine pieces, plain-English → architecture → safety
+  projects/                 a tour of all eleven pieces, plain-English → architecture → safety
 src/
   foundation/               the rules every MCP server in this system follows
   thermalctl/               the forced-command agent + MCP server (most complete example)

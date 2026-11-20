@@ -325,4 +325,3 @@ boundary all along, and the allowlist was only stating intent.
 **Lesson.** Validate the string that actually runs, not the one you were handed. If anything
 re-parses the input after your check (a shell, a template engine, a URL decoder), your check is
 validating a different string.
-

@@ -14,8 +14,9 @@
 │                24 GB GPU · 14B-class tool-calling model      │
 │                64k context                                   │
 ├──────────────────────────────────────────────────────────────┤
-│ Capability     six MCP servers, JSON-RPC over stdio or       │
-│                loopback HTTP · one container each, non-root  │
+│ Capability     eight MCP servers and counting, JSON-RPC over │
+│                stdio or loopback HTTP · one container and one│
+│                dedicated system user each                    │
 ├──────────────────────────────────────────────────────────────┤
 │ Target         LAN hosts · AV devices · SaaS APIs ·          │
 │                hypervisor + media server hardware            │

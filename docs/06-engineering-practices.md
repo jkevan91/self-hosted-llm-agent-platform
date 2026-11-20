@@ -220,3 +220,39 @@ prohibition and continued searching; what was missing was an instruction about w
 
 Worth noting because the surface reading — "it picked the wrong tool" — points at routing,
 which was fine, and would have sent the fix to entirely the wrong place.
+
+---
+
+## "Is this saved?" is a measurement, not a memory
+
+Work in this project happens in throwaway scratch directories (probe scripts, before/after
+captures, one-off installers). The valuable ones get committed at the end of a session. The
+failure is quiet: a session ends without that step, the scratch directory sticks around just long
+enough to feel safe, and the only copy of a migration script lives somewhere temporary.
+
+Asking "did I commit that?" from memory doesn't work, and eyeballing filenames is worse. A file
+can share a name with a committed one and have completely different contents, which reads as
+"already saved" at a glance.
+
+The check that works is a content hash. Hash every file tracked across the local clones, hash
+every loose file in the scratch directories, and compare the two sets. Each loose file lands in
+exactly one of three buckets:
+
+| Result | Meaning |
+|---|---|
+| hash matches something tracked | actually saved |
+| name matches, hash doesn't | a modified or earlier version (the dangerous case) |
+| neither matches | stranded |
+
+I ran it after the fact over a batch of sessions and it found real gaps. The scripts that
+performed and verified a transport migration touching every service existed only in temp. It also
+showed that most of what *looked* stranded was noise: a vendored virtualenv, throwaway clones,
+prototypes already replaced by shipped code.
+
+> Two rules came out of it. A file that only exists in a temp directory is not saved. And triage
+> is the point, because an archive of everything is as useless as an archive of nothing, so every
+> kept file gets a line saying why it was kept.
+
+The same sweep works as a security check. It turned up a credential sitting in plaintext in a
+temp file (never committed anywhere, but never cleaned up either). Looking for stranded work and
+looking for stranded secrets is one pass over the same directories.
