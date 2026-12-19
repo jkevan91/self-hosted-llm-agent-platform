@@ -50,18 +50,35 @@ connection that requested it.
 channels accept the write — then restores automatic control rather than leaving the curve
 stopped after a change that never landed. See the debugging log for why that matters here.
 
-## Two backends
+## Three backends
 
 Auto-detected per host, reported through `caps`:
 
 | Cap | Mechanism |
 | --- | --- |
-| `fan_hwmon` | Direct sysfs PWM writes via a Super-I/O driver — **preferred** |
-| `fan_liquidctl` | A vendor USB library, for controllers with no kernel driver |
+| `fan_commander` | Hands an expiring override to a host fan daemon (`commander-fan.service`) that owns the controller. **Wins when present.** |
+| `fan_hwmon` | Direct sysfs PWM writes via a Super-I/O driver |
+| `fan_liquidctl` | A vendor USB library, for controllers with no kernel driver (only offered when there's no daemon) |
 
-hwmon wins where both exist: it's a plain sysfs write with no vendor driver in between to
-swallow it. On the reference hardware the vendor library rejects every write while reads keep
-working — the exact failure that motivated the "measure the effect" rule.
+**`fan_commander`** exists because the reference host's USB fan controllers reject every
+liquidctl write. A dedicated host daemon now drives them through a different protocol path
+and runs its own temperature curve. The agent never touches that hardware. It hands the
+daemon a request instead:
+
+- `fan set <pct> <ttl>` atomically writes `<pct> <expiry-epoch>` to `/run/commander-fan/override`
+  and arms the usual revert timer. The daemon applies **`max(curve, override)`**, so an override
+  can raise the fans but can never cool the machine less than its curve does. The daemon also
+  enforces the expiry itself, so a lost timer can't strand an override. It's refused outright
+  if the daemon isn't running.
+- `fan auto` deletes the override file.
+- `curve set` writes **only** a validated `CASE_CURVE=` line to `/etc/thermalctl/commander-fan.env`
+  and restarts the daemon. The CPU curve is root-managed and not reachable from the agent.
+  The daemon uses `max(cpu_curve, case_curve)`, so the agent can't lower CPU cooling this way either.
+
+Without a daemon, hwmon wins where both remaining backends exist: it's a plain sysfs write
+with no vendor driver in between to swallow it. On the reference hardware the vendor library
+rejects every write while reads keep working — the exact failure that motivated the
+"measure the effect" rule.
 
 Two hwmon traps encoded in the agent:
 

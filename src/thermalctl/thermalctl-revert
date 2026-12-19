@@ -22,6 +22,14 @@ esac
 
 rm -f "${STATE_DIR}/${WHAT}.override"
 
+if [ "$UNIT" = "@commander" ]; then
+  # commander-fan applies max(curve, override) and enforces the expiry itself;
+  # removing the file just makes the hand-back immediate and explicit.
+  rm -f /run/commander-fan/override
+  logger -t thermalctl-revert "${WHAT} override expired — commander-fan back to its curve" 2>/dev/null
+  exit 0
+fi
+
 if [ "$UNIT" = "@hwmon" ]; then
   # hwmon hosts have no service to restart — hand the PWM channels back to the
   # BIOS curve directly. Read config the same way the agent does; a forced-command

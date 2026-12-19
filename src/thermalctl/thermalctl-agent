@@ -53,6 +53,20 @@ PWM_CHANNELS="${THERMALCTL_PWM_CHANNELS:-}"
 # 2 = thermal cruise. Whatever it was before we touched it.
 PWM_RESTORE="${THERMALCTL_PWM_RESTORE:-5}"
 
+# commander-fan backend: a host daemon that already runs a temperature curve and
+# owns the fan controller (on the reference host: USB controllers driven through a
+# protocol path liquidctl cannot write). We never touch the hardware here — we hand the daemon an
+# expiring override file. The daemon applies max(curve, override), so a manual set
+# can raise the fans but can never cool the machine less than its curve does, and
+# it enforces the expiry itself even if our revert timer is lost.
+COMMANDER_UNIT=commander-fan.service
+COMMANDER_OVERRIDE=/run/commander-fan/override
+# `curve set` writes ONLY a validated CASE_CURVE= line here. The CPU curve stays
+# root-managed in /etc/default/commander-fan; the daemon takes max(cpu, case).
+COMMANDER_CURVE_ENV=/etc/thermalctl/commander-fan.env
+# liquidctl --match filter for the units the daemon drives (status readout only).
+FAN_MATCH="${THERMALCTL_FAN_MATCH:-}"
+
 hwmon_dir() {
   local d
   [ -n "$HWMON_NAME" ] || return 1
@@ -73,6 +87,7 @@ ok()  { printf 'OK %s\n'  "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 unit_exists()  { systemctl cat "$1" >/dev/null 2>&1; }
 unit_active()  { systemctl is-active --quiet "$1"; }
+has_commander() { unit_exists "$COMMANDER_UNIT"; }
 
 # ---------------------------------------------------------------- validation --
 # Every argument the remote side can influence passes through one of these.
@@ -86,7 +101,11 @@ v_curve() { [[ "$1" =~ ^[0-9]{1,3}:[0-9]{1,3}( [0-9]{1,3}:[0-9]{1,3}){0,9}$ ]]; 
 # Reported to the MCP server so it can present only what a host can actually do.
 caps() {
   local c=()
-  have liquidctl && [ -n "$WORKING_SERIAL" ] && c+=(fan_liquidctl)
+  if has_commander; then
+    c+=(fan_commander svc_commander_fan)
+  elif have liquidctl && [ -n "$WORKING_SERIAL" ]; then
+    c+=(fan_liquidctl)
+  fi
   hwmon_dir >/dev/null 2>&1 && [ -n "$PWM_CHANNELS" ] && c+=(fan_hwmon)
   have sensors    && c+=(sensors)
   have openrgb    && c+=(rgb_openrgb)
@@ -118,7 +137,12 @@ read_all_temps() {
 
 read_fan_rpm() {
   local shown=0 d f n rpm
-  if have liquidctl && [ -n "$WORKING_SERIAL" ]; then
+  if has_commander && have liquidctl && [ -n "$FAN_MATCH" ]; then
+    # Every unit the daemon drives, not just one serial. Reads are safe alongside it.
+    liquidctl --match "$FAN_MATCH" status 2>/dev/null \
+      | awk '/^[A-Z]/ {print} /[Ff]an.*speed/ {print}' | head -24
+    shown=1
+  elif have liquidctl && [ -n "$WORKING_SERIAL" ]; then
     liquidctl --serial "$WORKING_SERIAL" status 2>/dev/null \
       | awk '/[Ff]an.*speed/ {print}' | head -20
     shown=1
@@ -215,6 +239,21 @@ fan_restore_hwmon() {
   done
 }
 
+fan_set_commander() {
+  local pct="$1" ttl="$2" expiry tmp
+  unit_active "$COMMANDER_UNIT" \
+    || die "${COMMANDER_UNIT} is not running — refusing to write an override nothing would apply"
+  expiry=$(( $(date +%s) + ttl * 60 ))
+  mkdir -p "$(dirname "$COMMANDER_OVERRIDE")"
+  # Atomic replace: the daemon polls every 2 s and must never read a half-written file.
+  tmp=$(mktemp "$(dirname "$COMMANDER_OVERRIDE")/.override.XXXXXX") || die "cannot write override"
+  printf '%s %s\n' "$pct" "$expiry" > "$tmp" && mv -f "$tmp" "$COMMANDER_OVERRIDE" \
+    || { rm -f "$tmp"; die "cannot write override"; }
+  arm_timer fan "$ttl" "@commander" || die "override written but could NOT arm revert timer (daemon still expires it in ${ttl}m)"
+  log "commander-fan override: at least ${pct}% for ${ttl}m"
+  ok "fans>=${pct}% (max of this and the temperature curve — an override never lowers cooling) revert_in=${ttl}m"
+}
+
 fan_set() {
   local pct="$1" ttl="${2:-$FAN_TTL_DEFAULT}" f rc=0
   v_pct "$pct"  || die "bad percent (0-100)"
@@ -223,6 +262,12 @@ fan_set() {
   if [ "$pct" -lt "$FAN_FLOOR" ]; then
     log "clamped requested ${pct}% to floor ${FAN_FLOOR}%"
     pct="$FAN_FLOOR"
+  fi
+  # A host fan daemon takes precedence over everything: it owns the controller, and
+  # any direct write here would be overwritten within seconds anyway.
+  if has_commander; then
+    fan_set_commander "$pct" "$ttl"
+    return
   fi
   # hwmon/PWM backend takes precedence where present: it is a direct sysfs write
   # with no vendor driver in the way, so it either works or fails loudly.
@@ -274,6 +319,12 @@ fan_set() {
 
 fan_auto() {
   clear_timer fan
+  if has_commander; then
+    rm -f "$COMMANDER_OVERRIDE"
+    log "commander-fan override cleared"
+    ok "automatic fan curve resumed (override cleared; ${COMMANDER_UNIT} $(systemctl is-active "$COMMANDER_UNIT" 2>/dev/null))"
+    return
+  fi
   local hw
   if hw=$(hwmon_dir 2>/dev/null) && [ -n "$PWM_CHANNELS" ]; then
     fan_restore_hwmon "$hw"
@@ -288,6 +339,18 @@ fan_auto() {
 }
 
 curve_get() {
+  if has_commander; then
+    printf 'backend=%s (fans = max(cpu curve, case curve))\n' "$COMMANDER_UNIT"
+    if [ -f "$COMMANDER_CURVE_ENV" ]; then
+      printf 'source=%s\n' "$COMMANDER_CURVE_ENV"; grep -m1 '^CASE_CURVE=' "$COMMANDER_CURVE_ENV"
+    else
+      printf 'source=daemon-default\n'
+      grep -oE 'CASE_CURVE", "[0-9: ]+' /usr/local/sbin/commander-fan.py 2>/dev/null \
+        | sed 's/CASE_CURVE", "/CASE_CURVE=/' || printf 'CASE_CURVE=<unknown>\n'
+    fi
+    printf 'cpu_curve=root-managed (not settable via thermalctl)\n'
+    return
+  fi
   if [ -f "$CURVE_ENV" ]; then
     printf 'source=%s\n' "$CURVE_ENV"; cat "$CURVE_ENV"
   else
@@ -310,6 +373,16 @@ curve_set() {
     [ "$p" -ge "$prev_p" ] || die "curve percents must not decrease (${pair})"
     prev_t="$t"; prev_p="$p"
   done
+  if has_commander; then
+    # Case curve only. Quoted: systemd's EnvironmentFile splits unquoted values.
+    mkdir -p "$(dirname "$COMMANDER_CURVE_ENV")"
+    [ -f "$COMMANDER_CURVE_ENV" ] && cp -a "$COMMANDER_CURVE_ENV" "${COMMANDER_CURVE_ENV}.$(date +%Y%m%d%H%M%S).bak"
+    printf 'CASE_CURVE="%s"\n' "$curve" > "$COMMANDER_CURVE_ENV"
+    systemctl restart "$COMMANDER_UNIT" >/dev/null 2>&1 || die "curve written but ${COMMANDER_UNIT} failed to restart"
+    log "commander-fan case curve set to '${curve}'"
+    ok "case_curve=${curve} (cpu curve unchanged; fans = max of both)"
+    return
+  fi
   mkdir -p "$(dirname "$CURVE_ENV")"
   [ -f "$CURVE_ENV" ] && cp -a "$CURVE_ENV" "${CURVE_ENV}.$(date +%Y%m%d%H%M%S).bak"
   printf 'CURVE=%s\n' "$curve" > "$CURVE_ENV"
@@ -400,7 +473,10 @@ do_status() {
   printf 'caps=%s\n' "$(caps)"
   printf 'fan_floor=%s\n' "$FAN_FLOOR"
   override_state
-  for u in fan-curve.service rgb-follow.service openrgb-server.service; do
+  if has_commander && [ -f "$COMMANDER_OVERRIDE" ]; then
+    printf 'commander_override=%s\n' "$(cat "$COMMANDER_OVERRIDE" 2>/dev/null)"
+  fi
+  for u in "$COMMANDER_UNIT" fan-curve.service rgb-follow.service openrgb-server.service; do
     if unit_exists "$u"; then
       printf 'svc %s=%s\n' "$u" "$(systemctl is-active "$u" 2>/dev/null)"
     fi
